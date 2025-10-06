@@ -8,14 +8,16 @@
     "lint": "eslint .",
     "start": "react-native start",
     "test": "jest",
-    "android:codegen": "cd android && ./gradlew generateCodegenArtifactsFromSchema && cd .."
+    "check:codegen": "node check-codegen-config.js",
+    "android:codegen": "cd android && ./gradlew generateCodegenArtifactsFromSchema && cd ..",
+    "ios:codegen": "react-native codegen ios"
   },
   "codegenConfig": {
     "name": "AppSpecs",
     "type": "modules",
     "jsSrcsDir": "src/modules/specs",
     "android": {
-      "javaPackageName": "com.nativemodulet"
+      "javaPackageName": "com.app"
     }
   },
   "dependencies": {

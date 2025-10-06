@@ -5,10 +5,16 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import NativeStreamer, {
   addRandomNumberListener,
 } from './src/modules/specs/NativeStreamer';
+import { useForceUpdate } from './src/modules/force-update/useForceUpdate';
 
 function App() {
   const [randomValue, setRandomValue] = useState<number>();
   const sub = useRef<EmitterSubscription>(null);
+
+  const isForceUpdateNeeded = useForceUpdate();
+  // const isForceUpdateNeeded = false;
+
+  console.log({ isForceUpdateNeeded });
 
   const start = () => {
     sub.current = addRandomNumberListener(value => {
@@ -26,6 +32,20 @@ function App() {
   const getValue = () => {
     console.log(NativeStreamer?.getValue());
   };
+
+  if (isForceUpdateNeeded) {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={{ flex: 1, gap: 8 }}>
+          <Text>Update Required</Text>
+          <Text>
+            A new version of the app is available. Please update to continue
+            using the application.
+          </Text>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
 
   return (
     <SafeAreaProvider>

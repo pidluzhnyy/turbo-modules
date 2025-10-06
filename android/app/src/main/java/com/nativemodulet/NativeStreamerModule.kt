@@ -2,7 +2,7 @@ package com.nativemodulet
 
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
-import com.nativemodulet.NativeStreamerSpec
+import com.app.NativeStreamerSpec
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
