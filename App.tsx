@@ -17,7 +17,6 @@ import NativeStreamer, {
 import { useForceUpdate } from './src/modules/force-update/useForceUpdate';
 import {
   subscribeTicks,
-  fetchSnapshot,
   TickDto,
 } from './src/modules/specs/NativeLsBridge';
 
@@ -51,10 +50,7 @@ function StreamerDemo() {
   };
 
   useEffect(() => {
-    // Очистка подписки при размонтировании компонента
-    return () => {
-      sub.current?.remove();
-    };
+    return () => sub.current?.remove();
   }, []);
 
   return (
@@ -73,95 +69,83 @@ function StreamerDemo() {
 // --- Компонент для нового модуля (LsBridge) ---
 function TicksMonitor() {
   const [ticks, setTicks] = useState<Record<string, TickWithHighlight>>({});
+  const [subscription, setSubscription] = useState<(() => void) | null>(null);
   const highlightTimers = useRef<Record<string, NodeJS.Timeout>>({});
 
-  useEffect(() => {
+  const handleSubscribe = () => {
+    if (subscription) return;
     console.log('Subscribing to ticks...');
-    const unsubscribe = subscribeTicks(['AAPL', 'GOOG'], (upserts, removedIds) => {
+
+    const unsubscribe = subscribeTicks(['all'], (upserts, removedIds) => {
       setTicks(currentTicks => {
         const newTicks = { ...currentTicks };
-
         upserts.forEach(tick => {
           const oldTick = currentTicks[tick.id];
           const hasChanged = oldTick && oldTick.data.bid !== tick.bid;
 
-          // Если для этого тика уже есть таймер, очищаем его
           if (highlightTimers.current[tick.id]) {
             clearTimeout(highlightTimers.current[tick.id]);
           }
 
-          newTicks[tick.id] = {
-            data: tick,
-            highlight: hasChanged,
-          };
+          newTicks[tick.id] = { data: tick, highlight: hasChanged };
 
-          // Если было изменение, ставим таймер для снятия подсветки
           if (hasChanged) {
             highlightTimers.current[tick.id] = setTimeout(() => {
               setTicks(prev => {
                 if (prev[tick.id]) {
-                  return {
-                    ...prev,
-                    [tick.id]: { ...prev[tick.id], highlight: false },
-                  };
+                  return { ...prev, [tick.id]: { ...prev[tick.id], highlight: false } };
                 }
                 return prev;
               });
-            }, 500); // Длительность подсветки
+            }, 500);
           }
         });
-
-        removedIds.forEach(id => {
-          delete newTicks[id];
-          if (highlightTimers.current[id]) {
-            clearTimeout(highlightTimers.current[id]);
-            delete highlightTimers.current[id];
-          }
-        });
-
         return newTicks;
       });
     });
-
-    // Очистка при размонтировании
-    return () => {
-      console.log('Unsubscribing...');
-      unsubscribe();
-      Object.values(highlightTimers.current).forEach(clearTimeout);
-    };
-  }, []);
-
-  const handleFetchSnapshot = async () => {
-    console.log('Fetching snapshot...');
-    const snapshot = await fetchSnapshot(['AAPL']);
-    console.log('Received snapshot:', snapshot);
-    setTicks(currentTicks => {
-      const newTicks = { ...currentTicks };
-      snapshot.forEach(tick => {
-        newTicks[tick.id] = { data: tick, highlight: false };
-      });
-      return newTicks;
-    });
+    setSubscription(() => unsubscribe); // Сохраняем функцию отписки
   };
 
-  const ticksArray = Object.values(ticks);
+  const handleUnsubscribe = () => {
+    if (subscription) {
+      console.log('Unsubscribing...');
+      subscription();
+      setSubscription(null);
+      setTicks({}); // Очищаем список тиков
+    }
+  };
+
+  // Очистка при размонтировании компонента
+  useEffect(() => {
+    return () => {
+      subscription?.();
+      Object.values(highlightTimers.current).forEach(clearTimeout);
+    };
+  }, [subscription]);
+
+  const ticksArray = Object.values(ticks).sort((a, b) => parseInt(a.data.id, 10) - parseInt(b.data.id, 10));
 
   return (
     <View style={styles.sectionContainer}>
       <Text style={styles.sectionTitle}>Ticks Monitor (Новый модуль)</Text>
-      <Button title="Fetch Snapshot for AAPL" onPress={handleFetchSnapshot} />
+      <View style={styles.buttonContainerHorizontal}>
+        <Button title="Подписаться" onPress={handleSubscribe} disabled={!!subscription} />
+        <Button title="Отписаться" onPress={handleUnsubscribe} disabled={!subscription} color="#FF6347" />
+      </View>
       <FlatList
         data={ticksArray}
         keyExtractor={item => item.data.id}
         renderItem={({ item }) => (
           <View style={[styles.tickItem, item.highlight && styles.highlighted]}>
-            <Text style={{ fontWeight: 'bold' }}>{item.data.symbol}</Text>
-            <Text>ID: {item.data.id}</Text>
-            <Text>Bid: {item.data.bid} / Ask: {item.data.ask}</Text>
-            <Text>Timestamp: {new Date(item.data.ts).toLocaleTimeString()}</Text>
+            <Text style={styles.symbolText}>{item.data.symbol}</Text>
+            <View style={styles.priceContainer}>
+                <Text>Bid: {item.data.bid.toFixed(2)}</Text>
+                <Text>Ask: {item.data.ask.toFixed(2)}</Text>
+            </View>
+            <Text style={styles.timestampText}>{new Date(item.data.ts).toLocaleTimeString()}</Text>
           </View>
         )}
-        ListEmptyComponent={<Text>Waiting for data...</Text>}
+        ListEmptyComponent={<Text style={styles.emptyText}>Нажмите "Подписаться" для получения данных</Text>}
       />
     </View>
   );
@@ -169,7 +153,7 @@ function TicksMonitor() {
 
 // --- Основной компонент App с вкладками ---
 function App() {
-  const [activeTab, setActiveTab] = useState<'old' | 'new'>('old');
+  const [activeTab, setActiveTab] = useState<'old' | 'new'>('new'); // По умолчанию новый модуль
   const isForceUpdateNeeded = useForceUpdate();
 
   if (isForceUpdateNeeded) {
@@ -177,10 +161,7 @@ function App() {
       <SafeAreaProvider>
         <SafeAreaView style={styles.centerContainer}>
           <Text>Update Required</Text>
-          <Text>
-            A new version of the app is available. Please update to continue
-            using the application.
-          </Text>
+          <Text>A new version of the app is available. Please update to continue using the application.</Text>
         </SafeAreaView>
       </SafeAreaProvider>
     );
@@ -189,25 +170,18 @@ function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1 }}>
-        {/* Переключатель вкладок */}
         <View style={styles.tabContainer}>
           <TouchableOpacity
             style={[styles.tab, activeTab === 'old' && styles.activeTab]}
             onPress={() => setActiveTab('old')}>
-            <Text style={[styles.tabText, activeTab === 'old' && styles.activeTabText]}>
-              Старый модуль
-            </Text>
+            <Text style={[styles.tabText, activeTab === 'old' && styles.activeTabText]}>Старый модуль</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.tab, activeTab === 'new' && styles.activeTab]}
             onPress={() => setActiveTab('new')}>
-            <Text style={[styles.tabText, activeTab === 'new' && styles.activeTabText]}>
-              Новый модуль
-            </Text>
+            <Text style={[styles.tabText, activeTab === 'new' && styles.activeTabText]}>Новый модуль</Text>
           </TouchableOpacity>
         </View>
-
-        {/* Контент вкладок */}
         {activeTab === 'old' ? <StreamerDemo /> : <TicksMonitor />}
       </SafeAreaView>
     </SafeAreaProvider>
@@ -215,54 +189,22 @@ function App() {
 }
 
 const styles = StyleSheet.create({
-  sectionContainer: {
-    flex: 1,
-    padding: 16,
-    gap: 16,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  buttonContainer: {
-    gap: 8,
-  },
-  tickItem: {
-    paddingVertical: 8,
-    borderRadius: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  highlighted: {
-    backgroundColor: '#d0f0ff', // Светло-голубой цвет для подсветки
-  },
-  centerContainer: {
-    flex: 1,
-    gap: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#f0f0f0',
-  },
-  tab: {
-    flex: 1,
-    padding: 16,
-    alignItems: 'center',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  activeTab: {
-    borderBottomColor: '#007AFF',
-  },
-  tabText: {
-    color: '#555',
-  },
-  activeTabText: {
-    color: '#007AFF',
-    fontWeight: 'bold',
-  },
+  sectionContainer: { flex: 1, padding: 16, gap: 16 },
+  sectionTitle: { fontSize: 18, fontWeight: 'bold' },
+  buttonContainer: { gap: 8 },
+  buttonContainerHorizontal: { flexDirection: 'row', justifyContent: 'space-around', gap: 16 },
+  tickItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 6, borderRadius: 4, borderBottomWidth: 1, borderBottomColor: '#eee' },
+  symbolText: { fontWeight: 'bold', width: '25%' },
+  priceContainer: { width: '50%', alignItems: 'center' },
+  timestampText: { fontSize: 12, color: '#888', width: '25%', textAlign: 'right' },
+  highlighted: { backgroundColor: '#d0f0ff' },
+  centerContainer: { flex: 1, gap: 8, justifyContent: 'center', alignItems: 'center' },
+  tabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0' },
+  tab: { flex: 1, padding: 16, alignItems: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  activeTab: { borderBottomColor: '#007AFF' },
+  tabText: { color: '#555' },
+  activeTabText: { color: '#007AFF', fontWeight: 'bold' },
+  emptyText: { textAlign: 'center', marginTop: 20, color: '#888' },
 });
 
 export default App;
