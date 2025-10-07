@@ -11,6 +11,7 @@ import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.defaults.DefaultReactNativeHost
 import com.nativemodulet.NativeStreamerPackage
 import com.forceupdate.ForceUpdatePackage
+import com.lsbridge.LsBridgePackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -22,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
               // add(MyReactNativePackage())
               add(NativeStreamerPackage())
               add(ForceUpdatePackage())
+              add(LsBridgePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

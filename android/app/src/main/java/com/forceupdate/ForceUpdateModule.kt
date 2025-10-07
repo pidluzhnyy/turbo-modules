@@ -25,9 +25,9 @@ class ForceUpdateModule(private val reactContext: ReactApplicationContext) :
     }
 
     private fun sendForceUpdateRequired() {
-        reactContext
+       /* reactContext
             .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-            .emit("forceUpdateRequired", null)
+            .emit("forceUpdateRequired", null)*/
     }
 
     // Required for NativeEventEmitter compatibility
