@@ -3,46 +3,67 @@ package com.common
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 /**
- * КОНКРЕТНЫЙ, типизированный менеджер подписок для Turbo-модулей.
- * Инкапсулирует всю логику управления жизненным циклом подписок и шедулера.
+ * Современный, асинхронный менеджер подписок на основе Kotlin Coroutines и Flow.
  *
- * @param T Тип контекста, который будет храниться для каждой подписки.
- * @param ctx ReactApplicationContext.
- * @param periodMs Период в миллисекундах для запуска основной задачи.
- * @param processor Лямбда-функция, содержащая всю бизнес-логику по обработке подписок.
+ * @param P Тип параметров, необходимых для создания подписки.
+ * @param T Тип данных, которые отдает Flow.
+ * @param scope CoroutineScope, в котором будут жить все подписки.
+ * @param ctx ReactApplicationContext для отправки событий.
+ * @param flowProvider Лямбда, которая создает и возвращает Flow<T> на основе параметров P.
  */
-class SubscriptionManager<T>(
+class SubscriptionManager<P, T>(
+    private val scope: CoroutineScope,
     private val ctx: ReactApplicationContext,
-    private val periodMs: Long,
-    private val processor: (activeSubscriptions: Map<String, T>) -> Unit
+    private val flowProvider: (params: P) -> Flow<T>
 ) {
-    private val scheduler = Executors.newSingleThreadScheduledExecutor()
-    private var masterTask: ScheduledFuture<*>? = null
-    private val subscriptions = ConcurrentHashMap<String, T>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
-    fun addSubscription(subscriptionId: String, context: T) {
-        subscriptions[subscriptionId] = context
-        if (subscriptions.size == 1) {
-            startMasterScheduler()
-        }
+    /**
+     * Создает и запускает новую подписку.
+     * @param subscriptionId Уникальный ID подписки.
+     * @param params Параметры для `flowProvider`.
+     * @param eventProcessor Лямбда, которая преобразует данные T в WritableMap и отправляет событие.
+     */
+    fun subscribe(
+        subscriptionId: String,
+        params: P,
+        eventProcessor: (data: T) -> Unit
+    ) {
+        if (activeJobs.containsKey(subscriptionId)) return
+
+        val job = flowProvider(params)
+            .onEach { data -> eventProcessor(data) }
+            .catch { e ->
+                // TODO: Log error, e.g., to a crashlytics service
+                println("Error in flow for subscription $subscriptionId: ${e.message}")
+            }
+            .launchIn(scope) // Запускаем сбор Flow в предоставленном scope
+
+        activeJobs[subscriptionId] = job
     }
 
-    fun removeSubscription(subscriptionId: String) {
-        subscriptions.remove(subscriptionId)
-        if (subscriptions.isEmpty()) {
-            stopMasterScheduler()
-        }
+    /**
+     * Останавливает и удаляет подписку.
+     */
+    fun unsubscribe(subscriptionId: String) {
+        activeJobs.remove(subscriptionId)?.cancel() // Отменяем Job, что останавливает Flow
     }
 
+    /**
+     * Отменяет все активные подписки. Обычно вызывается из `invalidate()` модуля.
+     */
     fun invalidate() {
-        stopMasterScheduler()
-        subscriptions.clear()
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
     }
 
     fun sendEvent(eventName: String, params: WritableMap?) {
@@ -50,23 +71,5 @@ class SubscriptionManager<T>(
             ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                 .emit(eventName, params)
         }
-    }
-
-    private fun startMasterScheduler() {
-        if (masterTask != null) return
-
-        masterTask = scheduler.scheduleAtFixedRate({
-            try {
-                // Вызываем переданную лямбду с текущими подписками
-                processor(subscriptions.toMap())
-            } catch (e: Exception) {
-                // TODO: Log error
-            }
-        }, 0, periodMs, TimeUnit.MILLISECONDS)
-    }
-
-    private fun stopMasterScheduler() {
-        masterTask?.cancel(true)
-        masterTask = null
     }
 }
