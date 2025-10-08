@@ -15,18 +15,11 @@ import NativeStreamer, {
   addRandomNumberListener,
 } from './src/modules/specs/NativeStreamer';
 import { useForceUpdate } from './src/modules/force-update/useForceUpdate';
-import {
-  subscribeTicks,
-  TickDto,
-} from './src/modules/specs/NativeLsBridge';
+import { useTicks } from './src/modules/ls-bridge/useTicks';
 
-// --- Типы для нового модуля ---
-type TickWithHighlight = {
-  data: TickDto;
-  highlight: boolean;
-};
 
 // --- Компонент для старого модуля (NativeStreamer) ---
+// (Остается без изменений)
 function StreamerDemo() {
   const [randomValue, setRandomValue] = useState<number>();
   const sub = useRef<EmitterSubscription | null>(null);
@@ -66,74 +59,21 @@ function StreamerDemo() {
   );
 }
 
-// --- Компонент для нового модуля (LsBridge) ---
+// --- Компонент для нового модуля, использующий нашу новую архитектуру ---
 function TicksMonitor() {
-  const [ticks, setTicks] = useState<Record<string, TickWithHighlight>>({});
-  const [subscription, setSubscription] = useState<(() => void) | null>(null);
-  const highlightTimers = useRef<Record<string, NodeJS.Timeout>>({});
-
-  const handleSubscribe = () => {
-    if (subscription) return;
-    console.log('Subscribing to ticks...');
-
-    const unsubscribe = subscribeTicks(['all'], (upserts, removedIds) => {
-      setTicks(currentTicks => {
-        const newTicks = { ...currentTicks };
-        upserts.forEach(tick => {
-          const oldTick = currentTicks[tick.id];
-          const hasChanged = oldTick && oldTick.data.bid !== tick.bid;
-
-          if (highlightTimers.current[tick.id]) {
-            clearTimeout(highlightTimers.current[tick.id]);
-          }
-
-          newTicks[tick.id] = { data: tick, highlight: hasChanged };
-
-          if (hasChanged) {
-            highlightTimers.current[tick.id] = setTimeout(() => {
-              setTicks(prev => {
-                if (prev[tick.id]) {
-                  return { ...prev, [tick.id]: { ...prev[tick.id], highlight: false } };
-                }
-                return prev;
-              });
-            }, 500);
-          }
-        });
-        return newTicks;
-      });
-    });
-    setSubscription(() => unsubscribe); // Сохраняем функцию отписки
-  };
-
-  const handleUnsubscribe = () => {
-    if (subscription) {
-      console.log('Unsubscribing...');
-      subscription();
-      setSubscription(null);
-      setTicks({}); // Очищаем список тиков
-    }
-  };
-
-  // Очистка при размонтировании компонента
-  useEffect(() => {
-    return () => {
-      subscription?.();
-      Object.values(highlightTimers.current).forEach(clearTimeout);
-    };
-  }, [subscription]);
-
-  const ticksArray = Object.values(ticks).sort((a, b) => parseInt(a.data.id, 10) - parseInt(b.data.id, 10));
+  // 1. Вызываем хук без параметров
+  const { ticks, isSubscribed, subscribe, unsubscribe } = useTicks();
 
   return (
     <View style={styles.sectionContainer}>
-      <Text style={styles.sectionTitle}>Ticks Monitor (Новый модуль)</Text>
+      <Text style={styles.sectionTitle}>Ticks Monitor (Изолированные подписки)</Text>
       <View style={styles.buttonContainerHorizontal}>
-        <Button title="Подписаться" onPress={handleSubscribe} disabled={!!subscription} />
-        <Button title="Отписаться" onPress={handleUnsubscribe} disabled={!subscription} color="#FF6347" />
+        {/* 2. Передаем параметры подписки при нажатии */}
+        <Button title="Подписаться на все" onPress={() => subscribe(['all'])} disabled={isSubscribed} />
+        <Button title="Отписаться" onPress={unsubscribe} disabled={!isSubscribed} color="#FF6347" />
       </View>
       <FlatList
-        data={ticksArray}
+        data={ticks}
         keyExtractor={item => item.data.id}
         renderItem={({ item }) => (
           <View style={[styles.tickItem, item.highlight && styles.highlighted]}>
@@ -152,8 +92,9 @@ function TicksMonitor() {
 }
 
 // --- Основной компонент App с вкладками ---
+// (Остается без изменений)
 function App() {
-  const [activeTab, setActiveTab] = useState<'old' | 'new'>('new'); // По умолчанию новый модуль
+  const [activeTab, setActiveTab] = useState<'old' | 'new'>('new');
   const isForceUpdateNeeded = useForceUpdate();
 
   if (isForceUpdateNeeded) {
@@ -192,6 +133,7 @@ const styles = StyleSheet.create({
   sectionContainer: { flex: 1, padding: 16, gap: 16 },
   sectionTitle: { fontSize: 18, fontWeight: 'bold' },
   buttonContainer: { gap: 8 },
+  // ИСПРАВЛЕННАЯ СТРОКА
   buttonContainerHorizontal: { flexDirection: 'row', justifyContent: 'space-around', gap: 16 },
   tickItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 6, borderRadius: 4, borderBottomWidth: 1, borderBottomColor: '#eee' },
   symbolText: { fontWeight: 'bold', width: '25%' },

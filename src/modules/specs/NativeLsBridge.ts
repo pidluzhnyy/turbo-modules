@@ -1,6 +1,5 @@
-// NativeLsBridge.ts
-import type {TurboModule} from 'react-native';
-import {TurboModuleRegistry} from 'react-native';
+import type { TurboModule } from 'react-native';
+import { TurboModuleRegistry } from 'react-native';
 
 export type TickDto = {
   id: string;
@@ -10,24 +9,26 @@ export type TickDto = {
   ts: number; // epoch ms
 };
 
+/**
+ * Обновленный, "умный" интерфейс нашего Turbo-модуля.
+ */
 export interface Spec extends TurboModule {
+  // Старый getTicksSnapshot пока оставляем, если он нужен где-то еще.
   getTicksSnapshot(symbols: string[]): Promise<ReadonlyArray<TickDto>>;
-  subscribeTicks(
-    symbols: string[],
-    cb: (upserts: ReadonlyArray<TickDto>, removedIds: ReadonlyArray<string>) => void,
-  ): number;
-  unsubscribe(id: number): void;
+
+  /**
+   * Запускает симуляцию для конкретной подписки.
+   * @param subscriptionId Уникальный ID, сгенерированный на стороне JS.
+   * @param symbols Список акций для этой подписки.
+   */
+  subscribe(subscriptionId: string, symbols: string[]): void;
+
+  /**
+   * Останавливает симуляцию для конкретной подписки.
+   * @param subscriptionId Уникальный ID, который нужно остановить.
+   */
+  unsubscribe(subscriptionId: string): void;
 }
 
-const LsBridge = TurboModuleRegistry.getEnforcing<Spec>('LsBridge');
-export default LsBridge;
-
-// удобные обёртки
-export const fetchSnapshot = (symbols: string[]) => LsBridge.getTicksSnapshot(symbols);
-export const subscribeTicks = (
-  symbols: string[],
-  onUpdate: Parameters<Spec['subscribeTicks']>[1],
-) => {
-  const id = LsBridge.subscribeTicks(symbols, onUpdate);
-  return () => LsBridge.unsubscribe(id);
-};
+// Регистрируем модуль с новой спецификацией.
+export default TurboModuleRegistry.getEnforcing<Spec>('LsBridge');
