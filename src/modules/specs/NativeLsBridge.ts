@@ -9,19 +9,15 @@ export type TickDto = {
   ts: number; // epoch ms
 };
 
-/**
- * Обновленный, "умный" интерфейс нашего Turbo-модуля.
- */
 export interface Spec extends TurboModule {
-  // Старый getTicksSnapshot пока оставляем, если он нужен где-то еще.
   getTicksSnapshot(symbols: string[]): Promise<ReadonlyArray<TickDto>>;
 
   /**
-   * Запускает симуляцию для конкретной подписки.
-   * @param subscriptionId Уникальный ID, сгенерированный на стороне JS.
+   * Запускает симуляцию и возвращает уникальный ID подписки.
    * @param symbols Список акций для этой подписки.
+   * @returns Promise, который разрешается в уникальный ID подписки (string).
    */
-  subscribe(subscriptionId: string, symbols: string[]): void;
+  subscribe(symbols: string[]): Promise<string>;
 
   /**
    * Останавливает симуляцию для конкретной подписки.
@@ -30,5 +26,4 @@ export interface Spec extends TurboModule {
   unsubscribe(subscriptionId: string): void;
 }
 
-// Регистрируем модуль с новой спецификацией.
 export default TurboModuleRegistry.getEnforcing<Spec>('LsBridge');
