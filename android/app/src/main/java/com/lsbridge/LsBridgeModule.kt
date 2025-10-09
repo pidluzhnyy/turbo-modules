@@ -35,6 +35,15 @@ class LsBridgeModule(private val ctx: ReactApplicationContext)
 
     private var currentTicks = ConcurrentHashMap<String, Tick>()
 
+    override fun addListener(eventName: String) {
+        // Пустая реализация.
+    }
+
+    // ИСПРАВЛЕНО: Тип параметра изменен на Double в соответствии с сгенерированным интерфейсом
+    override fun removeListeners(count: Double) {
+        // Пустая реализация.
+    }
+
     private val flowProvider: (params: SubscriptionContext) -> Flow<Tick> = { params ->
         flow {
             while (true) {
@@ -77,14 +86,12 @@ class LsBridgeModule(private val ctx: ReactApplicationContext)
         val symbolsList = symbols.toArrayList().mapNotNull { it.toString() }
         val context = SubscriptionContext(if (symbolsList.contains("all")) ALL_SYMBOLS else symbolsList)
         
-        // 1. ВЫЗЫВАЕМ SUBSCRIBE БЕЗ ID
         val subscriptionId = subscriptionManager.subscribe(context, 
             payloadPopulator = { payload, tick ->
                 payload.putArray("upserts", listOf(tick).toWritableArray())
             }
         )
 
-        // 2. ПРОБРАСЫВАЕМ ПОЛУЧЕННЫЙ ID В JS
         promise.resolve(subscriptionId)
     }
 

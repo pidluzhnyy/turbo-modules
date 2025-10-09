@@ -10,6 +10,10 @@ export type TickDto = {
 };
 
 export interface Spec extends TurboModule {
+  // Методы для поддержки NativeEventEmitter на iOS
+  addListener(eventName: string): void;
+  removeListeners(count: number): void;
+
   getTicksSnapshot(symbols: string[]): Promise<ReadonlyArray<TickDto>>;
 
   /**
