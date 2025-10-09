@@ -1,58 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
-import { NativeEventEmitter } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import LsBridge, { TickDto } from '../specs/NativeLsBridge';
-
-const TICK_EVENT_NAME = 'LsBridge.tickUpdate';
-const LsBridgeEvents = new NativeEventEmitter(LsBridge as any);
+import { startNativeEventStream, StreamHandle } from './nativeEventStream';
 
 type TickUpdateEvent = {
   subscriptionId: string;
   upserts: ReadonlyArray<TickDto>;
 };
 
+const isTickEvent = (x: unknown): x is TickUpdateEvent =>
+  typeof x === 'object' &&
+  x !== null &&
+  'subscriptionId' in x &&
+  Array.isArray((x as any).upserts);
+
 type TickWithHighlight = {
   data: TickDto;
   highlight: boolean;
 };
 
-// Глобальный слушатель и карта обработчиков остаются без изменений
-let eventListener: any = null;
-const handlers = new Map<string, (event: TickUpdateEvent) => void>();
-
-function ensureGlobalListenerIsRunning() {
-  if (eventListener) return;
-
-  console.log('Starting global tick listener...');
-  eventListener = LsBridgeEvents.addListener(TICK_EVENT_NAME, (event: TickUpdateEvent) => {
-    const handler = handlers.get(event.subscriptionId);
-    if (handler) {
-      handler(event);
-    }
-  });
-}
-
 export function useTicks() {
+  console.log('[useTicks] ==> HOOK BODY EXECUTING (Render/Re-render)');
+
   const [ticks, setTicks] = useState<Record<string, TickWithHighlight>>({});
   const [isSubscribed, setIsSubscribed] = useState(false);
+
   const subscriptionIdRef = useRef<string | null>(null);
+  const streamHandleRef = useRef<StreamHandle | null>(null);
   const highlightTimers = useRef<Record<string, NodeJS.Timeout>>({});
 
-  useEffect(() => {
-    ensureGlobalListenerIsRunning();
-    return () => {
-      // При размонтировании компонента, если есть активная подписка, отписываемся
-      if (subscriptionIdRef.current) {
-        unsubscribe();
-      }
-      Object.values(highlightTimers.current).forEach(clearTimeout);
-    };
-    // `unsubscribe` добавлена в зависимости, чтобы eslint не ругался
+  const cleanupSubscription = useCallback(() => {
+    console.log('[useTicks] --> Cleanup function called');
+    streamHandleRef.current?.stop();
+    streamHandleRef.current = null;
+    if (subscriptionIdRef.current) {
+      LsBridge.unsubscribe(subscriptionIdRef.current);
+      subscriptionIdRef.current = null;
+    }
+    Object.values(highlightTimers.current).forEach(clearTimeout);
+    highlightTimers.current = {};
   }, []);
 
-  const handleUpdate = (event: TickUpdateEvent) => {
+  const onTicksUpdate = useCallback((batch: TickDto[]) => {
     setTicks(currentTicks => {
       const newTicks = { ...currentTicks };
-      event.upserts.forEach(tick => {
+      batch.forEach(tick => {
         const oldTick = currentTicks[tick.id];
         const hasChanged = oldTick && oldTick.data.bid !== tick.bid;
 
@@ -65,7 +56,7 @@ export function useTicks() {
         if (hasChanged) {
           highlightTimers.current[tick.id] = setTimeout(() => {
             setTicks(prev => {
-              if (prev[tick.id]) {
+              if (prev[tick.id]?.highlight) {
                 return { ...prev, [tick.id]: { ...prev[tick.id], highlight: false } };
               }
               return prev;
@@ -75,43 +66,47 @@ export function useTicks() {
       });
       return newTicks;
     });
-  };
+  }, []);
 
-  // 1. ФУНКЦИЯ SUBSCRIBE ТЕПЕРЬ ASYNC
-  const subscribe = async (symbols: string[]) => {
-    if (subscriptionIdRef.current) return;
-
+  const subscribe = useCallback(async (symbols: string[]) => {
+    if (isSubscribed) return;
+    console.log('[useTicks] ==> Subscribe called');
     try {
-      // 2. ВЫЗЫВАЕМ НАТИВНЫЙ МЕТОД И ДОЖИДАЕМСЯ ID
       const subId = await LsBridge.subscribe(symbols);
-      console.log(`Subscribed with native ID: ${subId}`);
-
-      // Если компонент размонтировали пока мы ждали ответ, ничего не делаем
-      if (!subscriptionIdRef) return;
-
       subscriptionIdRef.current = subId;
 
-      // 3. РЕГИСТРИРУЕМ ОБРАБОТЧИК ДЛЯ ПОЛУЧЕННОГО ID
-      handlers.set(subId, handleUpdate);
-
+      streamHandleRef.current = startNativeEventStream<TickUpdateEvent, TickDto>(
+        {
+          module: LsBridge,
+          event: 'LsBridge.tickUpdate',
+          guard: isTickEvent,
+          filter: (e) => e.subscriptionId === subId,
+          flatMap: (e) => e.upserts,
+          latestByKey: (tick) => tick.symbol,
+        },
+        onTicksUpdate
+      );
       setIsSubscribed(true);
-
     } catch (e) {
       console.error("Failed to subscribe:", e);
+      cleanupSubscription();
     }
-  };
+  }, [isSubscribed, onTicksUpdate, cleanupSubscription]);
 
-  const unsubscribe = () => {
-    const subId = subscriptionIdRef.current;
-    if (!subId) return;
-
-    LsBridge.unsubscribe(subId);
-    handlers.delete(subId);
-
-    subscriptionIdRef.current = null;
+  const unsubscribe = useCallback(() => {
+    console.log('[useTicks] ==> Unsubscribe called');
+    cleanupSubscription();
     setIsSubscribed(false);
     setTicks({});
-  };
+  }, [cleanupSubscription]);
+
+  useEffect(() => {
+    console.log('[useTicks] ==> useEffect RUNS (Component Mounted)');
+    return () => {
+      console.log('[useTicks] <== useEffect CLEANUP (Component Will Unmount)');
+      cleanupSubscription();
+    };
+  }, [cleanupSubscription]);
 
   const ticksArray = Object.values(ticks).sort((a, b) => parseInt(a.data.id, 10) - parseInt(b.data.id, 10));
 
